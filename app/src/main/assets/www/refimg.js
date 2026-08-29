@@ -81,7 +81,7 @@
         'border-radius:4px;font-size:8px;cursor:pointer;font-family:inherit;padding:0;flex-shrink:0}'+
       '.ri-mini:hover{background:rgba(var(--ink-r),var(--ink-g),var(--ink-b),.08)}'+
       '.ri-mini.on{background:rgba(var(--ink-r),var(--ink-g),var(--ink-b),.16);border-color:var(--ink);font-weight:600}'+
-      '.ri-mini.danger{color:#b03020;border-color:rgba(176,48,32,.4)}'+
+      '.ri-mini.danger{color:#b03020;border-color:rgba(176,48,32,.4)}'+'.ri-mini.danger.armed{background:#b03020;color:#fff;border-color:#b03020;font-weight:700}'+
       '.ri-planes{display:grid;grid-template-columns:repeat(6,1fr);gap:3px}'+
       '.ri-planes .ri-mini{width:auto;height:20px;font-size:7px}'+
       '.ri-slider-row{display:flex;align-items:center;gap:4px}'+
@@ -280,10 +280,26 @@
       dirty();
     });
 
+    // Two-step delete rather than confirm(): the Android shell does not
+    // implement WebChromeClient.onJsConfirm, so confirm() returns false
+    // without showing anything and the delete would silently never happen.
     var del = document.createElement('button');
     del.type = 'button';
     del.className = 'ri-mini danger'; del.textContent = '×'; del.title = 'Delete';
-    del.addEventListener('click', function(){ deleteRef(entry); });
+    var armed = false, armTimer = null;
+    function disarm(){
+      armed = false; del.classList.remove('armed');
+      del.textContent = '×'; del.title = 'Delete';
+      if(armTimer){ clearTimeout(armTimer); armTimer = null; }
+    }
+    del.addEventListener('click', function(){
+      if(armed){ disarm(); deleteRef(entry); return; }
+      armed = true;
+      del.classList.add('armed');
+      del.textContent = '!';
+      del.title = 'Click again to remove '+entry.name;
+      armTimer = setTimeout(disarm, 3000);
+    });
 
     head.appendChild(thumb); head.appendChild(nm);
     head.appendChild(vis); head.appendChild(del);

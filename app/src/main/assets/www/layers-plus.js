@@ -59,7 +59,7 @@
       '.lp-del{width:18px;height:18px;padding:0;border:none;background:transparent;'+
         'color:var(--mut);font-size:12px;line-height:1;cursor:pointer;flex:0 0 auto;'+
         'border-radius:3px;display:flex;align-items:center;justify-content:center}'+
-      '.lp-del:hover{color:#b03020;background:rgba(176,48,32,.12)}'+
+      '.lp-del:hover{color:#b03020;background:rgba(176,48,32,.12)}'+'.lp-del.armed{color:#fff;background:#b03020;font-weight:700}'+
       '.tb-lrow .lp-name{font-size:8px;color:var(--ink);font-family:"DM Mono",monospace;'+
         'flex:1 1 auto;min-width:0;width:0;'+
         'background:transparent;border:none;outline:none;padding:0}'+
@@ -126,9 +126,24 @@
 
     var del = document.createElement('button');
     del.className = 'lp-del'; del.textContent = '×'; del.title = 'Delete layer';
+    var armed = false, armTimer = null;
+    function disarm(){
+      armed = false; del.classList.remove('armed');
+      del.textContent = '×'; del.title = 'Delete layer';
+      if(armTimer){ clearTimeout(armTimer); armTimer = null; }
+    }
     del.addEventListener('click', function(e){
       e.stopPropagation();
-      removeLayer(i);
+      var owned = (typeof strokes!=='undefined')
+        ? strokes.filter(function(s){ return s.layer===i; }).length : 0;
+      // An empty layer is harmless to lose, so delete it outright.
+      if(!owned || armed){ disarm(); removeLayer(i); return; }
+      // Otherwise require a second click, with the count shown.
+      armed = true;
+      del.classList.add('armed');
+      del.textContent = '!';
+      del.title = 'Click again to delete this layer and its '+owned+' stroke(s)';
+      armTimer = setTimeout(disarm, 3000);
     });
 
     row.appendChild(eye); row.appendChild(dot); row.appendChild(nm); row.appendChild(del);
@@ -146,7 +161,12 @@
 
     var owned = (typeof strokes!=='undefined')
       ? strokes.filter(function(s){ return s.layer===i; }) : [];
-    if(owned.length && !confirm('Delete this layer and its '+owned.length+' stroke(s)?')) return;
+
+    // Deliberately no confirm() here. The Android shell's WebChromeClient
+    // does not implement onJsConfirm, so confirm() returns false without
+    // ever showing a dialog — which made deleting a layer that contained
+    // strokes silently impossible. The delete button arms on first click
+    // instead, which behaves the same everywhere.
 
     // Remove the strokes that live on this layer.
     owned.forEach(function(s){
