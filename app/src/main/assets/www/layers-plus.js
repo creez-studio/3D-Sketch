@@ -50,11 +50,19 @@
         'background:transparent;color:var(--ink);font-family:inherit;font-size:7.5px;'+
         'letter-spacing:.06em;cursor:pointer;width:calc(100% - 12px)}'+
       '#lp-add:hover{background:rgba(var(--ink-r),var(--ink-g),var(--ink-b),.08)}'+
-      '.lp-del{width:16px;height:16px;padding:0;border:none;background:transparent;'+
-        'color:var(--mut);font-size:10px;line-height:1;cursor:pointer;flex-shrink:0;border-radius:3px}'+
-      '.lp-del:hover{color:#b03020;background:rgba(176,48,32,.1)}'+
-      '.tb-lrow .lp-name{font-size:8px;color:var(--ink);font-family:"DM Mono",monospace;flex:1;'+
-        'background:transparent;border:none;outline:none;min-width:0;padding:0}'+
+      // The popover is a fixed, fairly narrow column. Without these the
+      // name <input> keeps its default intrinsic width, the row grows
+      // past the popover's right edge and the delete button ends up
+      // rendered outside the box — visible but not clickable.
+      '#layers-pop{overflow:visible}'+
+      '.tb-lrow{box-sizing:border-box;max-width:100%;overflow:hidden}'+
+      '.lp-del{width:18px;height:18px;padding:0;border:none;background:transparent;'+
+        'color:var(--mut);font-size:12px;line-height:1;cursor:pointer;flex:0 0 auto;'+
+        'border-radius:3px;display:flex;align-items:center;justify-content:center}'+
+      '.lp-del:hover{color:#b03020;background:rgba(176,48,32,.12)}'+
+      '.tb-lrow .lp-name{font-size:8px;color:var(--ink);font-family:"DM Mono",monospace;'+
+        'flex:1 1 auto;min-width:0;width:0;'+
+        'background:transparent;border:none;outline:none;padding:0}'+
       '.tb-lrow .lp-name:focus{text-decoration:underline}';
     var s=document.createElement('style'); s.textContent=css; document.head.appendChild(s);
   }

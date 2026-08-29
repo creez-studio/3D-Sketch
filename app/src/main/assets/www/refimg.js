@@ -55,6 +55,7 @@
     injectTopbarButton();
     injectPanel();
     injectFileInput();
+    installSelection();
   }
 
   function dirty(){ if(typeof markDirty==='function') markDirty(); }
@@ -223,6 +224,8 @@
     return {
       id: 'r_'+idCounter, name: name, texture: tex, geo: geo, mat: mat,
       mesh: mesh, container: container, aspect: aspect,
+      // half-extents of the plane geometry — the corner handles need these
+      w: w, h: h,
       plane: '+Z', offset: 0, rotation: 0, size: 1,
       opacity: 0.7, visible: true, row: null
     };
@@ -244,6 +247,7 @@
   }
 
   function deleteRef(entry){
+    if(selected === entry) clearHandles();
     refGroup.remove(entry.container);
     entry.geo.dispose(); entry.mat.dispose(); entry.texture.dispose();
     refImgs = refImgs.filter(function(x){ return x!==entry; });
@@ -313,7 +317,7 @@
     wrap.appendChild(sliderRow('OFFS', -5, 5, 0.01, entry.offset, '',
       function(v){ entry.offset = v; applyTransform(entry); }));
     wrap.appendChild(sliderRow('SIZE', 0.1, 6, 0.01, entry.size, 'x',
-      function(v){ entry.size = v; applyTransform(entry); }));
+      function(v){ entry.size = v; applyTransform(entry); sizeHandles(); }));
     wrap.appendChild(sliderRow('ROT', 0, 360, 1, 0, '°',
       function(v){ entry.rotation = v*Math.PI/180; applyTransform(entry); }));
 
@@ -337,6 +341,180 @@
     return row;
   }
 
+  // ── Selection + corner resize handles ────────────────────
+  //
+  //  Active ONLY while the app is in its 'select' tool. In every other
+  //  mode this module ignores pointer events entirely, so drawing,
+  //  erasing and orbiting are never intercepted — that was the cause of
+  //  the earlier "everything is stuck" behaviour.
+  //
+  //  In select mode: click an image to select it (four corner squares
+  //  appear), drag any corner to resize it about its centre, or click
+  //  empty space to deselect.
+
+  var selected = null;    // entry currently showing handles
+  var handles  = null;    // THREE.Group of 4 corner squares, child of container
+  var rc       = null;    // shared raycaster
+  var grab     = null;    // active drag state
+
+  var HANDLE_COLOR = 0xd94a3d;   // vibrant red, matches the app's accent
+
+  function ensureRaycaster(){ if(!rc) rc = new THREE.Raycaster(); return rc; }
+
+  function buildHandles(entry){
+    clearHandles();
+    var g = new THREE.Group();
+    g.name = 'refHandles';
+    var geo = new THREE.PlaneGeometry(1,1);
+    var mat = new THREE.MeshBasicMaterial({
+      color: HANDLE_COLOR, side: THREE.DoubleSide,
+      depthTest: false, depthWrite: false, transparent: true, opacity: 0.95
+    });
+    var hw = entry.w/2, hh = entry.h/2;
+    [[-1,-1],[1,-1],[-1,1],[1,1]].forEach(function(c){
+      var m = new THREE.Mesh(geo, mat);
+      m.position.set(c[0]*hw, c[1]*hh, 0.001);
+      m.renderOrder = 1000;
+      m.userData.isHandle = true;
+      g.add(m);
+    });
+    entry.container.add(g);
+    handles = g;
+    selected = entry;
+    sizeHandles();
+    dirty();
+  }
+
+  // Handles live under the container, which carries the image's scale.
+  // Counter-scale them so they stay a consistent size on screen no
+  // matter how large or small the image has been made.
+  function sizeHandles(){
+    if(!handles || !selected) return;
+    var s = 0.055 / Math.max(0.0001, selected.size);
+    handles.children.forEach(function(m){ m.scale.set(s,s,s); });
+  }
+
+  function clearHandles(){
+    if(handles && handles.parent) handles.parent.remove(handles);
+    handles = null; selected = null;
+    dirty();
+  }
+
+  function inSelectMode(){
+    return typeof mode !== 'undefined' && mode === 'select';
+  }
+
+  function ndc(e){
+    var r = renderer.domElement.getBoundingClientRect();
+    return new THREE.Vector2(
+      ((e.clientX - r.left) / r.width) * 2 - 1,
+      -((e.clientY - r.top) / r.height) * 2 + 1
+    );
+  }
+
+  // Ray → the selected image's own plane, in that plane's local space.
+  function localHit(e, entry){
+    ensureRaycaster().setFromCamera(ndc(e), activeCam());
+    var origin = entry.container.getWorldPosition(new THREE.Vector3());
+    var normal = new THREE.Vector3(0,0,1)
+      .applyQuaternion(entry.container.getWorldQuaternion(new THREE.Quaternion()));
+    var plane = new THREE.Plane().setFromNormalAndCoplanarPoint(normal, origin);
+    var hit = new THREE.Vector3();
+    if(!rc.ray.intersectPlane(plane, hit)) return null;
+    return entry.container.worldToLocal(hit.clone());
+  }
+
+  function onPointerDown(e){
+    if(!inSelectMode() || !refImgs.length) return;   // never interfere otherwise
+
+    ensureRaycaster().setFromCamera(ndc(e), activeCam());
+
+    // 1. a corner handle of the already-selected image wins
+    if(handles && selected){
+      var hHits = rc.intersectObjects(handles.children, false);
+      if(hHits.length){
+        var lp = localHit(e, selected);
+        if(lp){
+          grab = {
+            entry: selected,
+            startDist: Math.max(1e-4, Math.hypot(lp.x, lp.y)),
+            startSize: selected.size
+          };
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          return;
+        }
+      }
+    }
+
+    // 2. otherwise, did we hit an image plane?
+    var meshes = refImgs.filter(function(x){ return x.visible; })
+                        .map(function(x){ return x.mesh; });
+    var mHits = meshes.length ? rc.intersectObjects(meshes, false) : [];
+    if(mHits.length){
+      var entry = refImgs.filter(function(x){ return x.mesh === mHits[0].object; })[0];
+      if(entry){
+        if(selected !== entry) buildHandles(entry);
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
+      return;
+    }
+
+    // 3. clicked empty space while something was selected — deselect.
+    //    Do not swallow the event; the app may want it for its own
+    //    selection logic.
+    if(selected) clearHandles();
+  }
+
+  function onPointerMove(e){
+    if(!grab) return;
+    e.stopImmediatePropagation();
+    e.preventDefault();
+    var lp = localHit(e, grab.entry);
+    if(!lp) return;
+    var d = Math.hypot(lp.x, lp.y);
+    var next = grab.startSize * (d / grab.startDist);
+    grab.entry.size = Math.max(0.1, Math.min(6, next));
+    applyTransform(grab.entry);
+    sizeHandles();
+    syncSizeSlider(grab.entry);
+  }
+
+  function onPointerUp(){
+    // Always clear, unconditionally — a stuck drag state is what makes an
+    // app feel frozen, so there is no early return here.
+    grab = null;
+  }
+
+  // Keep the panel's SIZE slider in step with a drag on the canvas.
+  function syncSizeSlider(entry){
+    if(!entry.row) return;
+    var rows = entry.row.querySelectorAll('.ri-slider-row');
+    if(rows.length < 3) return;
+    var input = rows[2].querySelector('.ri-slider');
+    var out   = rows[2].querySelector('.ri-slider-val');
+    if(input) input.value = entry.size;
+    if(out) out.textContent = entry.size.toFixed(2)+'x';
+  }
+
+  function installSelection(){
+    // Leaving the select tool should drop the handles, the same way the
+    // base app clears its own stroke selection when the mode changes.
+    if(typeof window.setMode === 'function'){
+      var origSetMode = window.setMode;
+      window.setMode = function(m){
+        if(m !== 'select') clearHandles();
+        return origSetMode.apply(this, arguments);
+      };
+    }
+    var cv = renderer.domElement;
+    cv.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('pointermove', onPointerMove, true);
+    document.addEventListener('pointerup', onPointerUp, true);
+    document.addEventListener('pointercancel', onPointerUp, true);
+  }
+
   function toastSafe(msg){
     try{ if(typeof toast==='function') toast(msg); else console.log('[refimg]',msg); }
     catch(_){ console.log('[refimg]',msg); }
@@ -351,6 +529,13 @@
                 pos:e.container.position.toArray()};
       });
     },
-    count: function(){ return refImgs.length; }
+    count: function(){ return refImgs.length; },
+    selected: function(){ return selected ? selected.id : null; },
+    handleCount: function(){ return handles ? handles.children.length : 0; },
+    select: function(id){
+      var e = refImgs.filter(function(x){ return x.id===id; })[0];
+      if(e) buildHandles(e); return !!e;
+    },
+    deselect: clearHandles
   };
 })();
